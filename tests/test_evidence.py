@@ -1,5 +1,5 @@
 """
-证据检索的单元测试（不联网）/ Tests for evidence retrieval (no network).
+证据检索的单元测试（不联网）
 """
 
 import sys
@@ -32,7 +32,7 @@ def test_restated_claim_with_verdict_is_leaky_but_plain_background_is_not():
     leaky = 'Some chain emails falsely claimed that Obama was sworn into office using the Koran instead of the Bible.'
     background = 'Obama was sworn into office on January 20, 2009, using the Bible owned by Abraham Lincoln.'
     assert evidence.is_leaky(leaky, claim) == 'restated_verdict'
-    assert evidence.is_leaky(background, claim) == ''        # 真实背景资料必须保留 / genuine background is kept
+    assert evidence.is_leaky(background, claim) == ''        # 真实背景资料必须保留
 
 
 def test_select_passages_ranks_relevant_paragraph_first_and_counts_removed():
@@ -41,7 +41,6 @@ def test_select_passages_ranks_relevant_paragraph_first_and_counts_removed():
         'Perry has called Social Security a Ponzi scheme and suggested that states should be able to opt out of the federal program entirely in his book.',
         'Perry was born in Paint Creek, Texas, and served in the United States Air Force as a pilot flying cargo planes in the Middle East and Europe.',
         # 至少 20 个词，才会进入泄漏检查（更短的段落在长度过滤时就被跳过）
-        # 20+ words so it reaches the leak check (shorter paragraphs are skipped earlier)
         'PolitiFact rated a related claim about Perry and Social Security as half true after carefully reviewing his book and several of his speeches.',
     ])}
     passages, removed = evidence.select_passages(statement, pages)
@@ -68,7 +67,6 @@ def test_reference_list_entries_are_not_used_as_evidence():
 
 def test_articles_cataloguing_false_claims_are_not_used():
     # 来自测试集证据审计：这类文章的标题本身就说明"这些是假的"
-    # From the test-evidence audit: the title itself says "these are false"
     text = ('Trump repeatedly claimed that The Apprentice was the top-rated television program in America, '
             'which television ratings published at the time did not support in any season of the show.')
     passages, removed = evidence.select_passages('Trump said The Apprentice was the top-rated show',
@@ -78,7 +76,6 @@ def test_articles_cataloguing_false_claims_are_not_used():
 
 def test_author_date_citation_of_a_fact_check_is_not_used():
     # 来自测试集证据审计：《华盛顿邮报》核查文章的标题直接泄漏了结论
-    # From the test-evidence audit: a Washington Post fact-check headline leaks the verdict
     citation = ('Kessler, Glenn (January 21, 2013). "The stale claim that 40 percent of gun sales lack '
                 'background checks". The Washington Post (blog). Retrieved from the archive later.')
     background = ('A gun show loophole refers to private sales at gun shows, which in many states do not '
@@ -90,7 +87,7 @@ def test_author_date_citation_of_a_fact_check_is_not_used():
 
 
 def test_articles_about_fact_checkers_are_dropped_by_title():
-    # val 审计中发现：标题为 "PolitiFact" 的文章被检索到 / found in the val audit: an article titled "PolitiFact"
+    # val 审计中发现：标题为 "PolitiFact" 的文章被检索到
     from src.evidence import select_passages
     para = ' '.join(['The 2022 Lie of the Year was disinformation about the invasion of Ukraine'] * 3)
     passages, removed = select_passages('Says Mark Warner told the Lie of the Year in 2013.',

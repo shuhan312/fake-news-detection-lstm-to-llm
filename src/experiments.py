@@ -1,22 +1,18 @@
 """
-实验运行器 / Experiment runner.
+实验运行器
 
 每次运行 = 一个模型配置 × 一个随机种子。结果保存为两个文件：
-One run = one model config × one seed, saved as two files:
     results/experiments/<model>__<config>__seed<seed>.json   配置、训练信息、各评估集指标
-                                                            config, training info, metrics
     results/experiments/<model>__<config>__seed<seed>.npz    每篇文章的"真新闻概率"和 doc_id
-                                                            per-article P(real) and doc_ids
 
 已经存在的结果会被跳过，所以中途中断后重新运行同一条命令，会从断点继续。
-Existing results are skipped, so re-running the same command resumes.
 
-评估集 / Evaluation sets
-    ISOT val       用于 early stopping 和选择配置 / used for early stopping and model choice
-    ISOT test      同数据集表现：只评估，*从不* 用于任何选择 / in-domain; scored, NEVER used to choose
-    WELFake test   跨数据集表现（05_cross_dataset 的同一批 4,691 篇）/ cross-dataset (same 4,691 articles)
+评估集
+    ISOT val       用于 early stopping 和选择配置
+    ISOT test      同数据集表现：只评估，*从不* 用于任何选择
+    WELFake test   跨数据集表现（05_cross_dataset 的同一批 4,691 篇）
 
-命令行用法 / Command line (from the project root):
+命令行用法
     python -m src.experiments --model tfidf
     python -m src.experiments --model lstm --configs A0 A4 --seeds 42 43 44
     python -m src.experiments --model distilbert --seeds 42 43 44
@@ -42,7 +38,7 @@ EVAL_SETS = ('ISOT val', 'ISOT test', 'WELFake test')
 
 
 def load_experiment_data():
-    """加载所有实验共用的数据 / Load the data every experiment shares.
+    """加载所有实验共用的数据
 
     Returns:
         (train, val, eval_sets)：ISOT train / val，以及 {'ISOT test': ..., 'WELFake test': ...}
@@ -58,8 +54,7 @@ def result_path(model: str, config: str, seed: int) -> Path:
 
 
 def _save(model, config_name, seed, config, info, probs, doc_ids):
-    """保存一次运行：指标写进 JSON，逐篇概率写进 NPZ。
-    Save one run: metrics to JSON, per-article probabilities to NPZ."""
+    """保存一次运行：指标写进 JSON，逐篇概率写进 NPZ。"""
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     path = result_path(model, config_name, seed)
     metrics = {name: baselines.evaluate(labels, probs[name])
@@ -72,14 +67,12 @@ def _save(model, config_name, seed, config, info, probs, doc_ids):
     np.savez_compressed(path.with_suffix('.npz'),
                         **{f'prob::{k}': v for k, v in probs.items()},
                         # doc_id 存成普通字符串数组（不是 Python 对象数组），读取时就不需要 pickle
-                        # Store doc_ids as a plain string array (not objects), so no pickle is needed
                         **{f'doc_id::{k}': np.asarray(v, dtype=str) for k, v in doc_ids['ids'].items()})
     return metrics
 
 
 def run(model: str, config_names=None, seeds=DEFAULT_SEEDS):
-    """依次运行所有（配置, 种子），跳过已完成的。
-    Run every (config, seed), skipping those already done."""
+    """依次运行所有（配置, 种子），跳过已完成的。"""
     train, val, eval_sets = load_experiment_data()
     all_sets = {'ISOT val': val, **eval_sets}
     doc_ids = {'ids': {k: d['doc_id'].to_numpy() for k, d in all_sets.items()},
@@ -87,7 +80,6 @@ def run(model: str, config_names=None, seeds=DEFAULT_SEEDS):
 
     if model == 'tfidf':
         # TF-IDF 基线是确定性的（同样的输入永远得到同样的结果），跑一次就够
-        # The TF-IDF baseline is deterministic, so one run is enough
         C, _ = baselines.select_C(train, val)
         name, seed = f'C{C:g}', 0
         if result_path(model, name, seed).with_suffix('.json').exists():
@@ -128,12 +120,11 @@ def _report(model, config, seed, metrics, info=None):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 读取和汇总结果 / Loading and summarising results
+# 读取和汇总结果
 # ─────────────────────────────────────────────────────────────────────────────
 
 def load_results() -> pd.DataFrame:
-    """读取所有已完成的运行，返回长表：每行 = 一次运行 × 一个评估集。
-    Load every finished run as a long table: one row per run × evaluation set."""
+    """读取所有已完成的运行，返回长表：每行 = 一次运行 × 一个评估集。"""
     rows = []
     for path in sorted(RESULTS_DIR.glob('*.json')):
         record = json.loads(path.read_text())
@@ -147,12 +138,9 @@ def load_results() -> pd.DataFrame:
 
 
 def load_probs(model: str, config: str, seed: int) -> dict:
-    """读取一次运行的逐篇概率：{评估集: (doc_id 数组, 概率数组)}。
-    Per-article probabilities of one run: {eval set: (doc_ids, probs)}."""
+    """读取一次运行的逐篇概率：{评估集: (doc_id 数组, 概率数组)}。"""
     # allow_pickle=True 只是为了兼容早期保存的文件（doc_id 曾存成对象数组）。
     # 这些文件都是本项目自己生成的，可以信任；不要用这个函数读取来源不明的 .npz 文件。
-    # allow_pickle=True only for early files that stored doc_ids as object arrays.
-    # They are produced by this project; never use this on untrusted .npz files.
     data = np.load(result_path(model, config, seed).with_suffix('.npz'), allow_pickle=True)
     names = [k.split('::', 1)[1] for k in data.files if k.startswith('prob::')]
     return {n: (data[f'doc_id::{n}'].astype(str), data[f'prob::{n}']) for n in names}
@@ -160,11 +148,8 @@ def load_probs(model: str, config: str, seed: int) -> dict:
 
 def summarize(results: pd.DataFrame, metrics=('accuracy %', 'balanced accuracy %', 'AUC')) -> pd.DataFrame:
     """按（模型, 配置, 评估集）汇总多个种子：均值 ± 标准差，以及种子数量。
-    Aggregate seeds per (model, config, eval set): mean ± std and the number of seeds.
 
     标准差反映"换一个随机种子，结果会差多少"。两个配置的差距如果小于标准差，就不能说哪个更好。
-    The std shows how much a result moves with the seed; a gap smaller than
-    that cannot be called a real difference.
     """
     grouped = results.groupby(['model', 'config', 'eval set'])
     out = grouped[list(metrics)].agg(['mean', 'std'])

@@ -1,5 +1,5 @@
 """
-LLM 回答解析的单元测试（不调用 API）/ Tests for parsing LLM replies (no API calls).
+LLM 回答解析的单元测试（不调用 API）
 """
 
 import math
@@ -14,12 +14,11 @@ def test_parse_probability_reads_structured_json():
     assert parse_probability('{"probability": 85}') == 0.85
     assert parse_probability('{"probability": 100}') == 1.0
     assert parse_probability('{"probability": 0}') == 0.0
-    assert parse_probability('{"probability": 130}') == 1.0      # 截断到 100 / clipped
+    assert parse_probability('{"probability": 130}') == 1.0      # 截断到 100
 
 
 def test_parse_probability_rejects_free_text():
     # 不能从推理文字里抓数字：小样本测试中，正则把陈述里的 "66 of the first 100 days" 误读为 66%
-    # Never grab numbers from free text: regex read "66 of the first 100 days" as 66%
     assert math.isnan(parse_probability('I need to evaluate whether Congress spent 66 of the first 100 days'))
     assert math.isnan(parse_probability('85'))
     assert math.isnan(parse_probability(''))
@@ -44,12 +43,12 @@ def test_random_evidence_control_never_gives_a_statement_its_own_evidence(monkey
     own = llm_factcheck.passages_for('evidence', ids)
     shuffled = llm_factcheck.passages_for('random_evidence', ids)
     assert all(own[d][0]['title'] == d for d in ids)
-    assert all(shuffled[d][0]['title'] != d for d in ids)                  # 没有一条拿到自己的证据 / no self-matches
-    assert sorted(p[0]['title'] for p in shuffled.values()) == sorted(ids)  # 每份证据恰好用一次 / each used once
+    assert all(shuffled[d][0]['title'] != d for d in ids)                  # 没有一条拿到自己的证据
+    assert sorted(p[0]['title'] for p in shuffled.values()) == sorted(ids)  # 每份证据恰好用一次
 
 
 def test_run_name_keeps_test_files_and_separates_val():
-    # 验证集的结果不能覆盖已经保存的测试集结果 / val results must never overwrite the saved test results
+    # 验证集的结果不能覆盖已经保存的测试集结果
     from src.llm_factcheck import run_name
     assert run_name('no_evidence') == 'no_evidence'
     assert run_name('no_evidence', 'test') == 'no_evidence'
@@ -60,7 +59,7 @@ def test_run_name_keeps_test_files_and_separates_val():
 
 
 def test_collect_saves_val_results_under_the_run_name(tmp_path, monkeypatch):
-    # 曾经的错误：循环变量覆盖了文件名，结果被存成 "llm_LIAR val" / a loop variable once renamed the file
+    # 曾经的错误：循环变量覆盖了文件名，结果被存成 "llm_LIAR val"
     import json as _json
     from types import SimpleNamespace as NS
     import pandas as pd
@@ -86,12 +85,11 @@ def test_collect_saves_val_results_under_the_run_name(tmp_path, monkeypatch):
 def test_haiku_requests_are_unchanged_and_sonnet_differs_only_where_required():
     from src import llm_factcheck as L
     h = L._params('Some statement.')
-    # Haiku：和 5a–5c 实际发送的请求完全一样 / Haiku: exactly what 5a-5c sent
+    # Haiku：和 5a–5c 实际发送的请求完全一样
     assert h['model'] == 'claude-haiku-4-5' and h['temperature'] == 0.0 and h['max_tokens'] == 20
     assert 'thinking' not in h
     s = L._params('Some statement.', model='sonnet')
     # Sonnet：同样的提示词、输出格式和输入；不传 temperature，关掉扩展思考
-    # Sonnet: same prompt, format and input; no temperature, extended thinking off
     assert s['model'] == 'claude-sonnet-5-5'
     assert 'temperature' not in s and s['thinking'] == {'type': 'between_tools'}
     assert {k: s[k] for k in ('system', 'output_config', 'messages')} == \
@@ -100,7 +98,7 @@ def test_haiku_requests_are_unchanged_and_sonnet_differs_only_where_required():
 
 def test_run_name_separates_models():
     from src.llm_factcheck import run_name
-    assert run_name('no_evidence', 'test', 'haiku') == 'no_evidence'          # 原有文件名不变 / unchanged
+    assert run_name('no_evidence', 'test', 'haiku') == 'no_evidence'          # 原有文件名不变
     assert run_name('no_evidence', 'val', 'sonnet') == 'no_evidence_sonnet_val'
     assert run_name('no_evidence', 'test', 'sonnet') == 'no_evidence_sonnet'
 
@@ -110,8 +108,8 @@ def test_format_context_names_speaker_and_omits_empty_fields():
     full = {'speaker': 'rick-scott', 'job_title': 'Governor', 'state': 'Florida', 'context': 'a campaign ad'}
     assert format_context(full) == 'Speaker: Rick Scott (Governor, Florida)\nSetting: a campaign ad'
     bare = {'speaker': 'chain-email', 'job_title': '', 'state': ' ', 'context': ''}
-    assert format_context(bare) == 'Speaker: Chain Email'          # 空字段不写 "unknown" / no "unknown"
-    assert 'party' not in format_context({**full, 'party': 'republican'}).lower()   # 不给党派 / no party
+    assert format_context(bare) == 'Speaker: Chain Email'          # 空字段不写 "unknown"
+    assert 'party' not in format_context({**full, 'party': 'republican'}).lower()   # 不给党派
 
 
 def test_context_params_differ_from_5a_only_in_prompt_and_context():
@@ -137,12 +135,11 @@ def test_shuffled_context_never_keeps_its_own(monkeypatch):
     own, shuffled = L.contexts_for('context', ids), L.contexts_for('shuffled_context', ids)
     assert all(own[d] == f'Speaker: Person {d.split("_")[1]}' for d in ids)
     assert all(shuffled[d] != own[d] for d in ids)
-    assert sorted(shuffled.values()) == sorted(own.values())     # 每份背景恰好用一次 / each used once
+    assert sorted(shuffled.values()) == sorted(own.values())     # 每份背景恰好用一次
 
 
 def test_collect_merges_a_retry_batch(tmp_path, monkeypatch):
     # 原始批次里 v2 因余额不足失败，重试批次里成功：最终不应有失败，也不应有 0.5
-    # v2 failed in the original batch and succeeded in the retry: no failures, no 0.5 fill-in
     import json as _json
     from types import SimpleNamespace as NS
     import numpy as np

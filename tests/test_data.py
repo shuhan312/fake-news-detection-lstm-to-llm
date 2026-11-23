@@ -1,8 +1,7 @@
 """
-清洗规则的单元测试 / Unit tests for the cleaning rules in src/data.py.
+清洗规则的单元测试
 
 每个用例都取自原始数据里真实出现过的格式。修改清洗规则之后运行：
-Every case mirrors a format seen in the raw data. Run after editing any rule:
 
     python -m pytest tests/ -q
 """
@@ -17,31 +16,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.data import clean_text, clean_title, to_model_text  # noqa: E402
 
 # 正文中间的说明后面接一段足够长的正文，模拟真实文章（避免被"结尾截断"规则误判）
-# Mid-body cases are followed by a realistic amount of body text
 LONG_TAIL = (' The story continued for several more paragraphs with quotes from '
              'local officials and residents who described what they had seen that day.')
 
 TEXT_CASES = [
-    # ── 真新闻侧 / real-news side ────────────────────────────────────────────
+    # ── 真新闻侧
     ('WASHINGTON (Reuters) - U.S. President Donald Trump removed',
      'U.S. President Donald Trump removed'),
     # 旧正则漏掉的情况：开头直接是 "(Reuters)"，以前会残留 "() -"
-    # Missed by the old regex: bare "(Reuters)" used to leave "() -"
     ('(Reuters) - Puerto Rico Governor Ricardo Rosselló said',
      'Puerto Rico Governor Ricardo Rossello said'),
-    # 地名里带逗号 / dateline containing a comma
+    # 地名里带逗号
     ('SEVNICA, Slovenia (Reuters) - Melania grew up here.',
      'Melania grew up here.'),
-    # 开头的更正说明 + 署名 / correction note followed by a dateline
+    # 开头的更正说明 + 署名
     (' (Corrects paragraph 7 to show Trump issued a warning) HAVANA (Reuters) - Cuba said',
      'Cuba said'),
-    # 弯引号 + 结尾的记者署名 / curly quotes + trailing credit line
+    # 弯引号 + 结尾的记者署名
     ('He said “it’s fine”. (Reporting by Jane Doe; Editing by Bob Roe)',
      'He said "it\'s fine".'),
     ('Temer underwent surgery on Wednesday. [L1N1OD2AC]',
      'Temer underwent surgery on Wednesday.'),
     # 推文合集：EDT 时间戳、"Source link:"、括号里的短链接（不能残留 "("）
-    # Tweet round-ups: EDT timestamp, "Source link:", bracketed short link (no "(" left)
     ('HEROES in Texas! [1606 EDT] -- Source link: (bit.ly/2xYz) Next tweet',
      'HEROES in Texas! -- Next tweet'),
     ('The following statements\xa0were posted to the verified Twitter accounts of U.S. '
@@ -49,11 +45,11 @@ TEXT_CASES = [
      'his own.\xa0Reuters has not edited the statements or confirmed their accuracy.  '
      '@realDonaldTrump : - While the Fake News loves',
      'While the Fake News loves'),
-    # 正文中的 "told Reuters"：只删机构名 / "told Reuters" mid-body: drop the name only
+    # 正文中的 "told Reuters"：只删机构名
     ('and the state.Gov. Cuomo said he told Reuters that McDonald and DeSantis met',
      'and the state. Gov. Cuomo said he told that McDonald and DeSantis met'),
 
-    # ── 假新闻侧 / fake-site side ───────────────────────────────────────────
+    # ── 假新闻侧
     ('Rubio should be ashamed of himself.Featured image: Video screen capture',
      'Rubio should be ashamed of himself.'),
     ('Watch Ann make a fool of herself (yet again):Featured image via Stephen Lovekin/Getty Images',
@@ -63,16 +59,14 @@ TEXT_CASES = [
     ('so little to deliver.  Via: Rushlimbaugh.com',
      'so little to deliver.'),
     # 正文中间的图片说明：只删说明，后面的正文必须保留
-    # Mid-body credit: remove the credit, keep the body that follows
     ('I touched that guy s hand.Image via FacebookHe killed his dad.' + LONG_TAIL,
      'I touched that guy s hand. He killed his dad.' + LONG_TAIL),
     ('the people (Photo by Tasos Katopodis/Getty Images)That s the Juggalos.' + LONG_TAIL,
      'the people That s the Juggalos.' + LONG_TAIL),
-    # 结尾的括号形式图片说明，不能残留 "(" / trailing parenthesised credit leaves no "("
+    # 结尾的括号形式图片说明，不能残留 "("
     ('They looked like kids. (Photo by Drew Angerer/Getty Images)',
      'They looked like kids.'),
     # URL 后面紧贴的单词在原始数据里就粘在一起了，无法恢复，接受丢掉这个词
-    # A word glued onto a URL in the raw data cannot be recovered; it is dropped
     ('watch here https://www.youtube.com/watch?v=9_nKOL4h0iUThis woman needs',
      'watch here woman needs'),
     ('21st Century Wire says Ben Stein, reputable professor',
@@ -80,7 +74,7 @@ TEXT_CASES = [
     ('the end. SUPPORT OUR WORK BY SUBSCRIBING & BECOMING A MEMBER @21WIRE.TV',
      'the end.'),
 
-    # 第二轮审计发现的页脚和嵌入代码 / footers and embed code found in audit round 2
+    # 第二轮审计发现的页脚和嵌入代码
     ('He spoke on Monday. (Writing by Paul Taylor) This article was funded in part by SAP. '
      'It was independently created by the Reuters editorial staff. SAP had no editorial '
      'involvement in its creation or production.',
@@ -109,7 +103,7 @@ TEXT_CASES = [
      'Tales from the Trail blog here Reuters election newsletter here',
      'The vote is in November.'),
 
-    # ── 不应被改动的正常文本 / normal text that must survive ────────────────
+    # ── 不应被改动的正常文本
     ('He sent it via email. Then left.',
      'He sent it via email. Then left.'),
     ('The photo shows a crowd. Officials said 3.5 million people attended.',
@@ -127,7 +121,7 @@ TITLE_CASES = [
      "Ana Navarro Points Out Differences, And It's HILARIOUS"),
     ('Boiler Room #62 – Fatal Illusions',
      'Boiler Room #62 - Fatal Illusions'),
-    # 栏目标签：真假两侧都删 / section labels: removed on both sides
+    # 栏目标签：真假两侧都删
     ('Factbox: Trump fills top jobs for his administration',
      'Trump fills top jobs for his administration'),
     ('Exclusive: U.S. weighs new sanctions',
@@ -136,10 +130,10 @@ TITLE_CASES = [
      'Obama Said Something'),
     ('Trump on Twitter (Dec 28) - Global Warming',
      'Global Warming'),
-    # 煽动性用词故意保留 / sensational word choice is deliberately kept
+    # 煽动性用词故意保留
     ('BOMBSHELL: Seth Rich Sent Emails',
      'BOMBSHELL: Seth Rich Sent Emails'),
-    # 真新闻标题不应被改动 / real headlines must survive unchanged
+    # 真新闻标题不应被改动
     ("'Numerous' arrests made during Trump inauguration protests: police",
      "'Numerous' arrests made during Trump inauguration protests: police"),
     ('U.S.-backed alliance says Russian jets struck its fighters in east Syria',
@@ -164,24 +158,22 @@ def test_model_text_is_lowercase_alphanumeric():
 
 def test_model_text_unifies_dotted_acronyms():
     # Reuters 的 "U.S." 和假新闻网站的 "US" 必须变成同一个词
-    # Reuters' "U.S." and the fake sites' "US" must become the same token
     out = to_model_text(pd.Series(['U.S.-backed forces', 'US-backed forces']))
     assert out[0] == out[1] == 'us backed forces'
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 分组与划分 / Grouping and splitting
+# 分组与划分
 # ─────────────────────────────────────────────────────────────────────────────
 
 from src import data as data_module  # noqa: E402
 
-BODY = ' '.join(f'w{i}' for i in range(40))           # 40 个词的正文 / a 40-word body
+BODY = ' '.join(f'w{i}' for i in range(40))           # 40 个词的正文
 OTHER = ' '.join(f'x{i}' for i in range(40))
 
 
 def test_near_duplicate_grouping_is_transitive():
     # A 和 B 标题相同；B 和 C 正文开头相同；D 与其他都无关 → 分组应为 {A, B, C} 和 {D}
-    # A~B share a title, B~C share a lead, D is unrelated → groups {A,B,C} and {D}
     df = pd.DataFrame({
         'title': ['Same five word long title', 'Same five word long title',
                   'Completely different headline here ok', 'Unrelated other headline about things'],
@@ -194,7 +186,6 @@ def test_near_duplicate_grouping_is_transitive():
 
 def test_grouped_split_never_separates_a_group():
     # 构造 200 组、每组 3 篇的数据，检查每组只落在一个集合里，且比例约为 64/16/20
-    # 200 groups of 3 docs: each group must land in exactly one split, ~64/16/20
     df = pd.DataFrame({'label': [i % 2 for i in range(200) for _ in range(3)],
                        'group_id': [i for i in range(200) for _ in range(3)]})
     split = data_module._assign_splits(df, seed=0)
@@ -206,12 +197,11 @@ def test_grouped_split_never_separates_a_group():
 
 def test_split_lock_detects_changed_split(tmp_path, monkeypatch):
     # 第一次运行保存划分；划分被改动后必须报错
-    # The first call saves the split; a changed split must raise
     monkeypatch.setattr(data_module, 'SPLITS_PATH', tmp_path / 'splits.csv')
     monkeypatch.setattr(data_module, 'PROCESSED_DIR', tmp_path)
     df = pd.DataFrame({'doc_id': ['a', 'b', 'c'], 'split': ['train', 'val', 'test']})
-    data_module._check_splits_locked(df)            # 保存 / saves
-    data_module._check_splits_locked(df)            # 相同则通过 / identical → passes
+    data_module._check_splits_locked(df)            # 保存
+    data_module._check_splits_locked(df)            # 相同则通过
     changed = df.assign(split=['train', 'test', 'val'])
     with pytest.raises(RuntimeError):
         data_module._check_splits_locked(changed)

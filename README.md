@@ -1,151 +1,151 @@
-# Fake News Detection: LSTM to LLM
+# 假新闻检测：从 LSTM 到大语言模型（LLM）
 
-I re-examined my own published fake-news detector, which reported **99% accuracy**, and found that the score came from recognising the **news source**, not from detecting falsehood. I then rebuilt the evaluation step by step: from the original LSTM to BiLSTM, DistilBERT and Claude LLMs, on test sets where the source cannot give the answer away.
+我重新审视了自己已发表的一个假新闻检测器。它当时报告了 **99% 的准确率**，而我发现这个分数来自模型识别出了**新闻来源**，而不是识别出了内容的真假。随后我一步步重建了评估流程：从最初的 LSTM 到 BiLSTM、DistilBERT，再到 Claude 大语言模型，并且都在"来源无法泄露答案"的测试集上进行评估。
 
-![Summary of results](results/figures/summary.png)
+![结果总览](results/figures/summary.png)
 
-## Highlights
+## 亮点
 
-- **Found the flaw in my own published result.** In the Kaggle ISOT dataset every real article comes from Reuters, so a model can score highly just by recognising Reuters' writing style: the headline alone gives 94%. On news from other outlets, the same models fall to 52–59% accuracy (always answering "real" scores 56%) and call about half of New York Times articles fake.
-- **Showed that changing the data matters more than changing the model.** LSTM → BiLSTM → DistilBERT barely changed cross-source performance, and removing style words made it worse. Training on several outlets raised AUC on an unseen outlet from **0.79 to 0.97**, although that test can still be passed by telling newsroom style from fake-site style rather than by checking claims.
-- **Measured the real difficulty, then improved on it with LLMs.** On fact-checked PolitiFact statements (LIAR), the project's main and fairest benchmark because there is no source to recognise, text-only models reach AUC 0.68. Combining them with Claude Sonnet 5.5 reaches **0.77 (about 70% accuracy)**, reliably above every single model.
-- **Returned to the original problem.** On the same out-of-source articles where my original LSTM scores AUC 0.65, zero-shot Claude Sonnet reaches **0.93** and accepts 99.8% of New York Times articles instead of about half, with the caveat that these 2016–17 articles may be in its training data.
-- **Kept the results honest.** Leakage audit, grouped splits, every choice made on validation data under rules fixed in advance, paired bootstrap tests, a control for every LLM experiment, and memorisation checks. Two promising-looking ideas (Wikipedia evidence and speaker context) are reported as negative results.
+- **找出了我自己已发表结果中的缺陷。** 在 Kaggle 的 ISOT 数据集中，所有真新闻都来自路透社（Reuters），因此模型只要认出路透社的写作风格就能拿到高分：仅凭标题就能达到 94%。而在其他媒体的新闻上，同样的模型准确率跌到 52–59%（一律回答"真"也能得到 56%），并且会把大约一半的《纽约时报》文章判为假新闻。
+- **证明了改变数据比改变模型更重要。** 从 LSTM → BiLSTM → DistilBERT，跨来源表现几乎没有变化；去掉风格词反而让结果更差。改用多家媒体的数据训练后，在一家未见过的媒体上 AUC 从 **0.79 提升到 0.97**。不过这项测试仍然可以通过区分"正规新闻编辑部风格"和"假新闻网站风格"来通过，而不一定是在核查事实陈述。
+- **先量化真实难度，再用大语言模型加以改进。** 在经过事实核查的 PolitiFact 陈述（LIAR 数据集）上——这是本项目主要且最公平的基准，因为其中没有可供识别的来源——纯文本模型的 AUC 为 0.68。将它们与 Claude Sonnet 5.5 组合后达到 **0.77（准确率约 70%）**，稳定地高于其中任何单一模型。
+- **回到最初的问题。** 在同一批跨来源文章上，我原来的 LSTM 的 AUC 为 0.65，而零样本（zero-shot）的 Claude Sonnet 达到 **0.93**，并且会把 99.8% 的《纽约时报》文章判为真（而不是只有约一半）。需要注意的是，这些 2016–17 年的文章可能出现在它的训练数据中。
+- **保证结果的可信度。** 包括泄漏审计、分组划分、所有选择都在验证集上按事先固定的规则做出、配对 bootstrap 检验、每个大语言模型实验都设有对照组，以及记忆检查。两个看起来很有希望的想法（维基百科证据和发言人背景信息）作为负面结果如实报告。
 
-## The story
+## 项目历程
 
-**1. A result that was too good** (`00`, `01`, `04`). I reproduced my 2023 LSTM (99.1% accuracy) and audited the data. Real news in ISOT carries Reuters bylines and Reuters house style, and the `subject` column alone almost separates the classes. After symmetric cleaning and near-duplicate removal, a bag-of-words model still reaches 94% from the title alone: the labels are effectively the source.
+**1. 好得不真实的结果**（`00`、`01`、`04`）。我复现了自己 2023 年的 LSTM（准确率 99.1%），并对数据做了审计。ISOT 中的真新闻带有路透社署名和路透社的内部写作风格，仅 `subject` 这一列就几乎能把两类分开。在进行对称清洗并去除近似重复样本后，一个词袋模型仅凭标题仍能达到 94%：标签实际上就是来源。
 
-**2. Nothing transfers** (`02`, `03`, `05`). I trained LSTM, BiLSTM, DistilBERT and a TF-IDF baseline on a cleaned, grouped split (3 seeds each) and tested them on WELFake articles from other outlets, with every article that overlaps ISOT removed. All of them score 93–99% inside ISOT and 52–59% outside it. An ablation of my original LSTM showed that most earlier "optimisations" were within seed noise.
+**2. 什么都迁移不了**（`02`、`03`、`05`）。我在清洗后的分组划分上训练了 LSTM、BiLSTM、DistilBERT 和一个 TF-IDF 基线（每个模型 3 个随机种子），并在来自其他媒体的 WELFake 文章上测试，同时去除了所有与 ISOT 重叠的文章。所有模型在 ISOT 内部得分 93–99%，在 ISOT 之外只有 52–59%。对我原始 LSTM 的消融实验表明，之前的大多数"优化"都在随机种子带来的波动范围之内。
 
-**3. What actually reduces source reliance** (`06`). Removing style words and down-weighting easy-to-recognise articles both made transfer worse, because the source shows in topic as well as style. Training on several outlets, with the New York Times held out, raised AUC on that unseen outlet from 0.79 to 0.97. This shows the model no longer depends on Reuters, but WELFake labels are still per outlet, so it learns "professional newsroom vs fake-news site" style rather than checking claims. This is why LIAR is used as the main benchmark.
+**3. 真正能减少对来源依赖的方法**（`06`）。去除风格词和降低易识别文章的权重都让迁移效果变差，因为来源不仅体现在风格上，也体现在话题上。使用多家媒体的数据训练、并把《纽约时报》留作未见过的测试媒体，可以让该媒体上的 AUC 从 0.79 提升到 0.97。这说明模型已不再依赖路透社，但 WELFake 的标签仍然是按媒体打的，因此模型学到的是"正规新闻编辑部 vs 假新闻网站"的风格，而不是在核查陈述内容。这就是为什么使用 LIAR 作为主要基准。
 
-**4. The main benchmark: no shortcut to exploit** (`07`). LIAR contains 12,836 political statements, each rated by PolitiFact editors, so the same speaker says both true and false things and there is no source to recognise. Text-only models reach only AUC 0.67–0.68.
+**4. 主要基准：没有捷径可钻**（`07`）。LIAR 包含 12,836 条政治陈述，每条都由 PolitiFact 编辑单独评级，因此同一位发言人既说过真话也说过假话，不存在可供识别的来源。纯文本模型的 AUC 只有 0.67–0.68。
 
-**5. LLMs on LIAR: what helped and what did not** (`08`–`10`).
+**5. 大语言模型在 LIAR 上：哪些有用、哪些没用**（`08`–`10`）。
 
-| Idea | Result |
+| 思路 | 结果 |
 |---|---|
-| Claude Haiku 4.5, statement only | AUC 0.655, no better than text-only models |
-| Haiku + retrieved Wikipedia evidence | No gain. A random-evidence control showed the evidence content helps (+0.034), but adding passages made the model over-sceptical (−0.042) |
-| Haiku combined with DistilBERT and TF-IDF | **0.73**: the LLM's scores are almost uncorrelated with the text models' (Spearman 0.12–0.17) |
-| Claude Sonnet 5.5, a larger model | **0.74 alone, 0.77 combined**. A speaker-recall check suggests the gain comes mainly from knowledge, not memory |
-| Telling the model who said it | A shortcut, not context: the speaker's track record alone reaches AUC 0.65, and the gain sat on famous speakers |
+| Claude Haiku 4.5，仅输入陈述 | AUC 0.655，不比纯文本模型好 |
+| Haiku + 检索到的维基百科证据 | 没有提升。随机证据对照显示证据内容本身有帮助（+0.034），但加入段落会让模型变得过度怀疑（−0.042） |
+| Haiku 与 DistilBERT、TF-IDF 组合 | **0.73**：大语言模型的分数与文本模型的分数几乎不相关（Spearman 0.12–0.17） |
+| 更大的模型 Claude Sonnet 5.5 | **单独 0.74，组合后 0.77**。发言人回忆检查表明，提升主要来自知识，而不是记忆 |
+| 告诉模型是谁说的 | 这是捷径而不是背景信息：仅凭发言人的历史记录就能达到 AUC 0.65，而且提升集中在知名发言人身上 |
 
-Error analysis (`09`) found that the main remaining bottleneck is missing context: on statements such as "*he* cut *this bill*", the combined model drops from AUC 0.75 to 0.65.
+错误分析（`09`）发现，剩下的主要瓶颈是缺少上下文：对于"*他*削减了*这项法案*"这类陈述，组合模型的 AUC 从 0.75 降到 0.65。
 
-**6. Back to the original problem** (`11`). Zero-shot LLMs were never trained on data whose labels equal the source, so they cannot have learned the Reuters shortcut. On 1,501 WELFake articles, Sonnet reaches AUC 0.93 against 0.65–0.72 for every ISOT-trained model.
+**6. 回到最初的问题**（`11`）。零样本大语言模型从未在"标签等于来源"的数据上训练过，因此不可能学到路透社这条捷径。在 1,501 篇 WELFake 文章上，Sonnet 的 AUC 达到 0.93，而所有在 ISOT 上训练的模型只有 0.65–0.72。
 
-## How the results were kept honest
+## 如何保证结果可信
 
-- **Leakage audit before modelling.** Symmetric cleaning of bylines, URLs and boilerplate; exact and near-duplicate removal (union-find over titles, leads and tails); a grouped 64/16/20 split locked in `data/processed/splits.csv`; shortcut probes on headlines, first and last words, and character shape.
-- **Clean external test sets.** Five fingerprints remove every WELFake article that overlaps ISOT. WELFake's labels turned out to be inverted relative to its documentation, which I verified against 44,058 matched ISOT articles.
-- **Decisions on validation data only.** Hyperparameters, combination weights and thresholds were all chosen on validation splits. Each LLM extension had to improve 5-fold cross-validated AUC on the validation set by at least 0.01 before it was run on the test set; two of the three did not, and were never tested.
-- **Controls for every LLM experiment.** Evidence from another statement (5b), another statement's speaker (5f), and a speaker-reputation baseline built from training labels only.
-- **Memorisation checks.** A speaker-recall probe on LIAR; on WELFake, a verbatim-continuation test was attempted, but the model declines to reproduce published text, so this is stated as a limitation rather than claimed.
-- **Statistics.** 3 seeds per neural model, bootstrap 95% confidence intervals, and paired bootstrap tests for every model comparison.
-- **Engineering.** 102 unit tests; a resumable experiment runner; LLM calls through the Batch API with structured outputs and retries of failed requests (a failed request is never scored as "don't know"). Total LLM cost was about $6.
+- **建模前先做泄漏审计。** 对署名、URL 和模板化文字进行对称清洗；去除完全重复和近似重复的样本（基于标题、导语和结尾的并查集）；采用 64/16/20 的分组划分，并锁定在 `data/processed/splits.csv` 中；对标题、首尾词和字符形态进行捷径探测。
+- **干净的外部测试集。** 用五种指纹去除所有与 ISOT 重叠的 WELFake 文章。结果发现 WELFake 的标签与其文档说明相反，我用 44,058 篇匹配上的 ISOT 文章核实了这一点。
+- **只在验证数据上做决策。** 超参数、组合权重和阈值全部在验证集上选择。每一项大语言模型扩展都必须先让验证集上 5 折交叉验证的 AUC 至少提升 0.01，才会在测试集上运行；三项中有两项没有达到，因此从未在测试集上测试。
+- **每个大语言模型实验都设对照。** 使用来自另一条陈述的证据（5b）、另一条陈述的发言人（5f），以及一个仅用训练集标签构建的发言人声誉基线。
+- **记忆检查。** 在 LIAR 上做了发言人回忆探测；在 WELFake 上尝试了逐字续写测试，但模型拒绝复现已发表的文本，因此这一点作为局限性说明，而不作为结论。
+- **统计方法。** 每个神经网络模型 3 个随机种子，bootstrap 95% 置信区间，并对每一组模型比较做配对 bootstrap 检验。
+- **工程实现。** 102 个单元测试；可断点续跑的实验运行器；大语言模型调用通过 Batch API 完成，使用结构化输出并对失败请求重试（失败的请求绝不会被记为"不知道"）。大语言模型的总花费约 6 美元。
 
-## Results
+## 结果
 
-**In-domain vs cross-source** (ISOT test; WELFake test minus ISOT, majority baseline 56.1%; mean ± std over 3 seeds)
+**域内 vs 跨来源**（ISOT 测试集；去除 ISOT 重叠后的 WELFake 测试集，多数类基线 56.1%；3 个随机种子的均值 ± 标准差）
 
-| Model | ISOT accuracy | WELFake accuracy | WELFake AUC |
+| 模型 | ISOT 准确率 | WELFake 准确率 | WELFake AUC |
 |-------|--------------:|-----------------:|------------:|
-| LSTM, my paper (original run, leaky data) | 99.1% | — | — |
-| LSTM, paper settings, clean data (A0) | 93.5 ± 1.0% | 54.9 ± 5.0% | 0.628 |
-| BiLSTM, tuned (A6) | 97.6 ± 0.4% | 56.4 ± 0.2% | 0.673 |
+| LSTM，我论文中的版本（原始运行，存在泄漏的数据） | 99.1% | — | — |
+| LSTM，论文设置，干净数据（A0） | 93.5 ± 1.0% | 54.9 ± 5.0% | 0.628 |
+| BiLSTM，调参后（A6） | 97.6 ± 0.4% | 56.4 ± 0.2% | 0.673 |
 | DistilBERT | 99.0 ± 0.3% | 58.6 ± 0.7% | 0.693 |
-| TF-IDF + logistic regression | 98.7% | 56.7% | 0.714 |
+| TF-IDF + 逻辑回归 | 98.7% | 56.7% | 0.714 |
 
-**Zero-shot LLMs on the same cross-source problem** (1,501 stratified WELFake test articles, title + first 300 words; ISOT models scored on the same articles)
+**零样本大语言模型在同一跨来源问题上的表现**（1,501 篇分层抽样的 WELFake 测试文章，输入为标题 + 前 300 个词；ISOT 模型在同一批文章上评分）
 
-| Model | Accuracy | AUC | NYT accepted as real | Fakes accepted as real |
+| 模型 | 准确率 | AUC | 《纽约时报》被判为真的比例 | 假新闻被判为真的比例 |
 |-------|---------:|----:|---------------------:|-----------------------:|
-| LSTM, my paper settings (A0) | 55.6% | 0.646 | 39.2% | 17.8% |
-| DistilBERT (trained on ISOT) | 59.6% | 0.707 | 50.2% | 11.7% |
-| TF-IDF (trained on ISOT) | 57.5% | 0.718 | 43.2% | 8.3% |
-| Claude Haiku 4.5, zero-shot | 77.5% | 0.878 | 99.2% | 43.4% |
-| **Claude Sonnet 5.5, zero-shot** | **78.3%** | **0.929** | **99.8%** | 46.4% |
+| LSTM，我的论文设置（A0） | 55.6% | 0.646 | 39.2% | 17.8% |
+| DistilBERT（在 ISOT 上训练） | 59.6% | 0.707 | 50.2% | 11.7% |
+| TF-IDF（在 ISOT 上训练） | 57.5% | 0.718 | 43.2% | 8.3% |
+| Claude Haiku 4.5，零样本 | 77.5% | 0.878 | 99.2% | 43.4% |
+| **Claude Sonnet 5.5，零样本** | **78.3%** | **0.929** | **99.8%** | 46.4% |
 
-The LLMs rank articles well but accept too many fakes at the default threshold, which was not tuned on WELFake.
+大语言模型对文章的排序很好，但在默认阈值下会把太多假新闻判为真；该阈值没有在 WELFake 上调整过。
 
-**Multi-source training** (test: unseen New York Times articles + fake articles)
+**多来源训练**（测试集：未见过的《纽约时报》文章 + 假新闻文章）
 
-| Training data | Model | NYT accepted as real | Fakes accepted as real | AUC |
+| 训练数据 | 模型 | 《纽约时报》被判为真的比例 | 假新闻被判为真的比例 | AUC |
 |---------------|-------|---------------------:|-----------------------:|----:|
-| ISOT only | TF-IDF | 43.2% | 9.2% | 0.790 |
-| ISOT only | DistilBERT (3 seeds) | 43–47% | 10–14% | 0.76–0.78 |
-| ISOT + WELFake, NYT held out | TF-IDF | 84.5% | 5.1% | 0.968 |
-| ISOT + WELFake, NYT held out | DistilBERT (3 seeds) | 74–82% | 2–3% | **0.975** |
+| 仅 ISOT | TF-IDF | 43.2% | 9.2% | 0.790 |
+| 仅 ISOT | DistilBERT（3 个种子） | 43–47% | 10–14% | 0.76–0.78 |
+| ISOT + WELFake，留出《纽约时报》 | TF-IDF | 84.5% | 5.1% | 0.968 |
+| ISOT + WELFake，留出《纽约时报》 | DistilBERT（3 个种子） | 74–82% | 2–3% | **0.975** |
 
-This shows the model no longer depends on Reuters, but WELFake labels are still per outlet, so it learns "professional newsroom vs fake-news site" style rather than checking claims; the test fakes also come from the same fake-news sites seen in training. This is why LIAR is used as the main benchmark.
+这说明模型已不再依赖路透社，但 WELFake 的标签仍然是按媒体打的，因此模型学到的是"正规新闻编辑部 vs 假新闻网站"的风格，而不是在核查陈述内容；而且测试集中的假新闻也来自训练时见过的同一批假新闻网站。这就是为什么使用 LIAR 作为主要基准。
 
-**LIAR fact-checked statements: the main and fairest benchmark** (test set, 1,283 statements, majority baseline 56.7%). Each statement is rated individually by PolitiFact, the same speakers say both true and false things, and no speaker or party information is given to the final model.
+**LIAR 事实核查陈述：主要且最公平的基准**（测试集 1,283 条陈述，多数类基线 56.7%）。每条陈述都由 PolitiFact 单独评级，同一批发言人既说真话也说假话，并且最终模型不会获得任何发言人或党派信息。
 
-| Model | Accuracy | AUC |
+| 模型 | 准确率 | AUC |
 |-------|---------:|----:|
 | TF-IDF | 62.5% | 0.672 |
-| DistilBERT (3 seeds) | 64.3 ± 0.8% | 0.682 ± 0.006 |
-| Claude Haiku 4.5, zero-shot | 61.1% | 0.655 |
-| Claude Haiku 4.5 + Wikipedia evidence | 53.5% | 0.647 |
-| Claude Sonnet 5.5, zero-shot | 67.2% | 0.742 |
-| DistilBERT + TF-IDF + Haiku, combined | 66.4–67.5% | 0.725–0.729 |
-| **DistilBERT + TF-IDF + Haiku + Sonnet, combined** | **69.9–70.1%** | **0.771–0.774** |
-| Speaker's track record only, no text (diagnostic shortcut) | 62.2% | 0.649 |
+| DistilBERT（3 个种子） | 64.3 ± 0.8% | 0.682 ± 0.006 |
+| Claude Haiku 4.5，零样本 | 61.1% | 0.655 |
+| Claude Haiku 4.5 + 维基百科证据 | 53.5% | 0.647 |
+| Claude Sonnet 5.5，零样本 | 67.2% | 0.742 |
+| DistilBERT + TF-IDF + Haiku 组合 | 66.4–67.5% | 0.725–0.729 |
+| **DistilBERT + TF-IDF + Haiku + Sonnet 组合** | **69.9–70.1%** | **0.771–0.774** |
+| 仅用发言人历史记录、不用文本（诊断用的捷径） | 62.2% | 0.649 |
 
-Combinations are fitted and chosen on the LIAR validation split; ranges cover the three DistilBERT seeds.
+组合模型在 LIAR 验证集上拟合和选择；数值范围覆盖 DistilBERT 的三个随机种子。
 
-## Limitations and next steps
+## 局限性与下一步
 
-- **Memory vs knowledge.** The LLM results on 2016–17 news cannot fully separate knowing the events from having seen the articles. The decisive test is news published after the models' training cut-off.
-- **Labels by site.** WELFake, like ISOT, labels articles by outlet, so even the zero-shot LLMs may partly judge style.
-- **Missing context on LIAR.** Statements lack dates and the events they refer to. Adding them would mean scraping PolitiFact pages, which also contain the verdicts, so it was left out to avoid leakage.
-- **Scope.** Only Claude models were tested as LLMs; LLM thresholds were not calibrated on WELFake; half-true is counted as true in the binary LIAR task.
+- **记忆 vs 知识。** 大语言模型在 2016–17 年新闻上的结果，无法完全区分"了解这些事件"和"见过这些文章"。决定性的检验是使用模型训练截止日期之后发布的新闻。
+- **按网站打标签。** WELFake 和 ISOT 一样按媒体给文章打标签，因此即使是零样本大语言模型也可能部分是在判断风格。
+- **LIAR 缺少上下文。** 陈述缺少日期以及所指的事件。补充这些信息需要爬取 PolitiFact 页面，而这些页面也包含核查结论，因此为避免泄漏没有加入。
+- **范围。** 只测试了 Claude 系列作为大语言模型；大语言模型的阈值没有在 WELFake 上校准；在二分类 LIAR 任务中，"半真"（half-true）被计为真。
 
-## Tech stack
+## 技术栈
 
-Python · pandas · scikit-learn · TensorFlow / Keras (LSTM, BiLSTM) · PyTorch + Hugging Face Transformers (DistilBERT) · Anthropic API (Claude Haiku 4.5 and Sonnet 5.5, Batch API, structured outputs) · MediaWiki API (evidence retrieval) · pytest
+Python · pandas · scikit-learn · TensorFlow / Keras（LSTM、BiLSTM）· PyTorch + Hugging Face Transformers（DistilBERT）· Anthropic API（Claude Haiku 4.5 和 Sonnet 5.5、Batch API、结构化输出）· MediaWiki API（证据检索）· pytest
 
-## Repository guide
+## 仓库指南
 
-| Notebook | What it shows |
+| Notebook | 内容 |
 |----------|---------------|
-| `00_eda`, `01_lstm_reimplementation` | Data exploration and a reproduction of my 2023 paper |
-| `02_lstm_corrected`, `03_transformer_distilbert` | LSTM / BiLSTM ablation and DistilBERT on the cleaned pipeline, in-domain and cross-source |
-| `04_leakage_audit` | Residual artefacts, duplicate overlap, shortcut probes |
-| `05_cross_dataset` | Transfer from ISOT to WELFake and LIAR |
-| `06_reducing_source_reliance` | Content-only input, de-biased reweighting, multi-source training |
-| `07_liar_benchmark` | Text-only models on fact-checked statements |
-| `08_llm_prompting` | Claude on LIAR: no evidence, Wikipedia evidence with a control, combination with text models |
-| `09_error_analysis` | Where and why the combined model fails |
-| `10_larger_model_and_context` | Sonnet 5.5, memorisation check, speaker context, evidence in the combination |
-| `11_llm_cross_source` | Zero-shot LLMs on the original cross-source problem |
+| `00_eda`、`01_lstm_reimplementation` | 数据探索，以及对我 2023 年论文的复现 |
+| `02_lstm_corrected`、`03_transformer_distilbert` | 在清洗后的流程上做 LSTM / BiLSTM 消融实验和 DistilBERT，包括域内和跨来源 |
+| `04_leakage_audit` | 残留特征痕迹、重复样本重叠、捷径探测 |
+| `05_cross_dataset` | 从 ISOT 迁移到 WELFake 和 LIAR |
+| `06_reducing_source_reliance` | 仅内容输入、去偏重加权、多来源训练 |
+| `07_liar_benchmark` | 纯文本模型在事实核查陈述上的表现 |
+| `08_llm_prompting` | Claude 在 LIAR 上：无证据、带对照的维基百科证据、与文本模型组合 |
+| `09_error_analysis` | 组合模型在哪里失败、为什么失败 |
+| `10_larger_model_and_context` | Sonnet 5.5、记忆检查、发言人背景信息、组合中的证据 |
+| `11_llm_cross_source` | 零样本大语言模型在最初的跨来源问题上的表现 |
 
 ```
 src/
-├── data.py              # Shared pipeline: symmetric cleaning, de-duplication, grouped split
-├── external.py          # WELFake and LIAR: download with MD5 check, same cleaning, ISOT-overlap removal
-├── probes.py            # Leakage-audit tools
-├── baselines.py         # TF-IDF + logistic regression, metrics, bootstrap CIs
-├── lstm_model.py        # LSTM / BiLSTM ablation ladder
-├── distilbert_model.py  # DistilBERT fine-tuning
-├── experiments.py       # Resumable runner: one JSON + NPZ per model × config × seed
-├── analysis.py          # Publisher breakdown, paired bootstrap tests
-├── step4.py             # Reducing source reliance
-├── liar.py              # LIAR benchmark
-├── llm_factcheck.py     # Claude on LIAR via the Batch API (evidence, speaker context, retries)
-├── evidence.py          # Wikipedia retrieval with leak filters
-├── ensemble.py          # Model combination with the validation-only decision rule
-├── memorisation.py      # Speaker-recall memorisation check
-├── error_analysis.py    # Statement types, model agreement, bias by group
-├── llm_crosssource.py   # Zero-shot Claude on WELFake
-└── figures.py           # The summary figure above
-tests/                   # 102 unit tests
-results/                 # Saved metrics and per-example predictions for every run
+├── data.py              # 共享数据流程：对称清洗、去重、分组划分
+├── external.py          # WELFake 和 LIAR：带 MD5 校验的下载、相同的清洗、去除与 ISOT 的重叠
+├── probes.py            # 泄漏审计工具
+├── baselines.py         # TF-IDF + 逻辑回归、评估指标、bootstrap 置信区间
+├── lstm_model.py        # LSTM / BiLSTM 逐级消融实验
+├── distilbert_model.py  # DistilBERT 微调
+├── experiments.py       # 可续跑的运行器：每个 模型 × 配置 × 种子 输出一个 JSON + NPZ
+├── analysis.py          # 按发布方拆分的结果、配对 bootstrap 检验
+├── step4.py             # 减少对来源的依赖
+├── liar.py              # LIAR 基准
+├── llm_factcheck.py     # 通过 Batch API 让 Claude 处理 LIAR（证据、发言人背景、重试）
+├── evidence.py          # 带泄漏过滤的维基百科检索
+├── ensemble.py          # 采用"仅用验证集"决策规则的模型组合
+├── memorisation.py      # 发言人回忆记忆检查
+├── error_analysis.py    # 陈述类型、模型一致性、分组偏差
+├── llm_crosssource.py   # 零样本 Claude 在 WELFake 上的评估
+└── figures.py           # 上方的结果总览图
+tests/                   # 102 个单元测试
+results/                 # 每次运行保存的指标和逐样本预测
 ```
 
-## Reproducing
+## 复现方法
 
 ```bash
 pip install -r requirements.txt
@@ -153,19 +153,19 @@ python -m pytest tests/
 jupyter lab
 ```
 
-- **Data.** Download the [Kaggle Fake and Real News Dataset](https://www.kaggle.com/clmentbisaillon/fake-and-real-news-dataset) and put `Fake.csv` and `True.csv` in `data/raw/` (see [data/README.md](data/README.md)). WELFake and LIAR are downloaded automatically and checked against their MD5 hashes.
-- **Splits.** All models load data through the shared pipeline, and the splits are locked in `data/processed/`:
+- **数据。** 下载 [Kaggle Fake and Real News Dataset](https://www.kaggle.com/clmentbisaillon/fake-and-real-news-dataset)，把 `Fake.csv` 和 `True.csv` 放到 `data/raw/` 下（见 [data/README.md](data/README.md)）。WELFake 和 LIAR 会自动下载，并用 MD5 哈希值校验。
+- **数据划分。** 所有模型都通过共享数据流程加载数据，划分结果锁定在 `data/processed/` 中：
   ```python
   from src.data import load_dataset, get_splits
-  train, val, test = get_splits(load_dataset())   # models read the `model_text` column
+  train, val, test = get_splits(load_dataset())   # 模型读取 `model_text` 列
   ```
-- **LLM experiments.** These need an `ANTHROPIC_API_KEY` and cost about $6 in total through the Batch API. Every LLM prediction is already saved in `results/llm/`, so all notebooks run without an API key.
-- **Figure.** `python -m src.figures` rebuilds the summary figure from the saved results.
+- **大语言模型实验。** 需要 `ANTHROPIC_API_KEY`，通过 Batch API 总花费约 6 美元。所有大语言模型的预测结果已经保存在 `results/llm/` 中，因此不需要 API key 也能运行所有 notebook。
+- **图表。** 运行 `python -m src.figures` 可以根据保存的结果重新生成总览图。
 
-## Background
+## 背景
 
-This project extends my own publication:
+本项目是对我自己一篇已发表论文的延伸：
 
-> Liu, S. (2023). *Social Media Fake Information Identification Method Based on LSTM*. Highlights in Business, Economics and Management, Vol. 21, pp. 703–709. (GEFHR 2023)
+> Liu, S. (2023). *Social Media Fake Information Identification Method Based on LSTM*（基于 LSTM 的社交媒体虚假信息识别方法）. Highlights in Business, Economics and Management, Vol. 21, pp. 703–709. (GEFHR 2023)
 
-The paper reported 99% accuracy on the Kaggle Fake and Real News Dataset with an LSTM. This repository reproduces that result, explains why it does not measure fake-news detection, and builds a more trustworthy evaluation from there.
+该论文报告了 LSTM 在 Kaggle Fake and Real News Dataset 上 99% 的准确率。本仓库复现了这一结果，解释了它为什么并没有真正衡量假新闻检测能力，并在此基础上构建了一个更可信的评估体系。

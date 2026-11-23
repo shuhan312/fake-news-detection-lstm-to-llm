@@ -1,14 +1,11 @@
 """
-README 的总结图 / The summary figure for the README.
+README 的总结图
 
 从已保存的结果文件生成，不重新训练任何模型：
     左图：跨来源测试（WELFake 的 1,501 篇文章）上各模型的 AUC
     右图：LIAR test 上各模型的 AUC
-Built from saved results only (no retraining):
-    left  - AUC on the cross-source test (1,501 WELFake articles)
-    right - AUC on LIAR test
 
-命令行 / Command line:
+命令行
     python -m src.figures      # 写入 results/figures/summary.png / writes results/figures/summary.png
 """
 
@@ -27,14 +24,13 @@ LLM = PROJECT_ROOT / 'results' / 'llm'
 LIAR = PROJECT_ROOT / 'results' / 'liar'
 OUT = PROJECT_ROOT / 'results' / 'figures' / 'summary.png'
 
-TRAINED = '#9aa5b1'      # 在 ISOT / LIAR 上训练的模型 / models trained on ISOT or LIAR
-LLM_COLOUR = '#3d6fb6'   # 零样本大模型 / zero-shot LLMs
-COMBINED = '#1f3f73'     # 组合模型 / combination
+TRAINED = '#9aa5b1'      # 在 ISOT / LIAR 上训练的模型
+LLM_COLOUR = '#3d6fb6'   # 零样本大模型
+COMBINED = '#1f3f73'     # 组合模型
 
 
 def welfake_aucs() -> dict:
-    """同一批 1,501 篇 WELFake 文章上的 AUC（ISOT 模型取 3 个种子的平均概率，和 notebook 11 相同）。
-    AUC on the same 1,501 WELFake articles (ISOT models: 3-seed mean, as in notebook 11)."""
+    """同一批 1,501 篇 WELFake 文章上的 AUC（ISOT 模型取 3 个种子的平均概率，和 notebook 11 相同）。"""
     from src.experiments import load_probs
     from src.llm_crosssource import sample_test
     sample = sample_test().set_index('doc_id')
@@ -61,8 +57,7 @@ def welfake_aucs() -> dict:
 
 
 def liar_aucs() -> dict:
-    """LIAR test 上的 AUC，全部从已保存的指标中读取；有 3 个种子的取平均。
-    LIAR test AUC from saved metrics; 3-seed runs are averaged."""
+    """LIAR test 上的 AUC，全部从已保存的指标中读取；有 3 个种子的取平均。"""
     read = lambda p: json.loads(p.read_text())
     seeds = (42, 43, 44)
     final = read(LLM / 'combination_sonnet_test.json')['results']
