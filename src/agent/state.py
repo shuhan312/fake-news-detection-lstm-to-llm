@@ -10,6 +10,7 @@ class Action(Enum):
     LOOKUP = "lookup"
     SEARCH = "search"
     ASSESS = "assess"
+    RECHECK = "recheck"
     STOP = "stop"
 
 
@@ -19,6 +20,7 @@ class AgentState:
     memory_status: str | None = None  # None 表示还没查询，miss 表示查过但没找到
     items: list[Passage] | None = None  # [] 表示工具执行成功，但没有找到证据
     searches: int = 0                 # 每次尝试都计数，包括超时
+    needs_recheck: bool = False  # 同年出现多个主办城市，等待补查更正公告
     # 每个任务都需要自己的空列表，防止上一条陈述的记录混进来。
     trace: list[str] = field(default_factory=list)
     decisions: list[str] = field(default_factory=list)

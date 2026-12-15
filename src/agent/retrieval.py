@@ -52,9 +52,22 @@ def rank(db: sqlite3.Connection, query: str, now: int, mode: str,
     if mode not in MODES[1:] or top_k < 1:
         raise ValueError("请选择 keyword、semantic 或 hybrid，并指定正整数 top_k")
     records = active_claims(db, now)
-    rows = [text for _, text in records]
-    if not rows:
+    if not records:
         return []
+    scores, keyword, semantic = score_records(db, query, records, mode, stats)
+    rows = [text for _, text in records]
+    return [Candidate(rows[i], float(scores[i]), float(keyword[i]), float(semantic[i]),
+                      check_match(query, rows[i]))
+            for i in np.argsort(-scores, kind="stable")[:top_k]]
+
+
+def score_records(db: sqlite3.Connection, query: str, records: list[tuple[int, str]],
+                  mode: str, stats: index.VectorStats | None = None
+                  ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """线上检索和离线评估共用打分逻辑。调用方负责过滤无效版本。"""
+    if mode not in MODES[1:] or not records:
+        raise ValueError("需要非空候选列表及有效排序模式")
+    rows = [text for _, text in records]
     texts = [query] + rows
     keyword = np.zeros(len(rows))
     semantic = np.zeros(len(rows))
@@ -71,9 +84,7 @@ def rank(db: sqlite3.Connection, query: str, now: int, mode: str,
         semantic = vectors @ stats.query
     # 这些是教学用的初始权重，不是经过验证集优化的概率。
     scores = 0.4 * keyword + 0.6 * semantic if mode == "hybrid" else keyword + semantic
-    return [Candidate(rows[i], float(scores[i]), float(keyword[i]), float(semantic[i]),
-                      check_match(query, rows[i]))
-            for i in np.argsort(-scores, kind="stable")[:top_k]]
+    return scores, keyword, semantic
 
 
 def find(db: sqlite3.Connection, query: str, now: int, mode: str,

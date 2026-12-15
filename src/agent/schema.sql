@@ -89,3 +89,12 @@ CREATE TABLE IF NOT EXISTS memory_archives (
     last_used INTEGER NOT NULL,
     sources INTEGER NOT NULL
 );
+
+-- 保留更正前后的证据 ID。原始冲突仍由 conflicts 表关联到同一次运行。
+CREATE TABLE IF NOT EXISTS corrections (
+    run_id INTEGER PRIMARY KEY REFERENCES verification_runs(id),
+    previous_id INTEGER NOT NULL REFERENCES evidence(id),
+    replacement_id INTEGER NOT NULL REFERENCES evidence(id),
+    published_at INTEGER NOT NULL,
+    CHECK(previous_id != replacement_id)
+);

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import vector_index
+from . import conflict, vector_index
 from .assessment import UNKNOWN, assess, matching_hosts, variants
 from .tools import Passage
 
@@ -70,9 +70,16 @@ def _evidence_id(db: sqlite3.Connection, item: Passage) -> int:
 def record(db: sqlite3.Connection, claim: str, now: int, ttl: int, verdict: str,
            items: list[Passage], trace: list[str], decisions: list[str], searches: int,
            *, new_version: str | None = None, vector: np.ndarray | None = None,
-           reused_version: int | None = None) -> None:
+           reused_version: int | None = None, correction: conflict.Correction | None = None) -> None:
     """一次任务使用一个事务。任何一步失败，日志、版本和证据关联一起回滚。"""
-    hosts = matching_hosts(claim, items)
+    original_hosts = matching_hosts(claim, items)
+    hosts = original_hosts
+    if correction is not None:
+        # 独立复核公告，避免仅凭调度器标记就把冲突结果写进长期记忆。
+        items, status = conflict.resolve(claim, items, correction, now)
+        if status != "correction_verified" or assess(claim, items)[0] != verdict:
+            raise ValueError("更正未通过写入检查")
+        hosts = matching_hosts(claim, items)
     if new_version and (verdict == UNKNOWN or assess(claim, items)[0] != verdict):
         raise ValueError("拒绝保存未经证据支持的结论")
 
@@ -89,11 +96,16 @@ def record(db: sqlite3.Connection, claim: str, now: int, ttl: int, verdict: str,
         if reused_version is not None:
             db.execute("INSERT INTO memory_hits(run_id, version_id) VALUES (?,?)", (run, reused_version))
 
-        if len(hosts) > 1:
-            for group in hosts.values():
+        if len(original_hosts) > 1:
+            for group in original_hosts.values():
                 for item in group:
                     db.execute("INSERT INTO conflicts VALUES (?,?) ON CONFLICT DO NOTHING",
                                (run, _evidence_id(db, item)))
+        if correction is not None:
+            before = Passage(correction.source, correction.previous, 0.0)
+            after = Passage(correction.source, correction.replacement, 0.0)
+            db.execute("INSERT INTO corrections VALUES (?,?,?,?)",
+                       (run, _evidence_id(db, before), _evidence_id(db, after), correction.published_at))
         if not new_version:
             return  # 命中、冲突或失败，只记日志，不刷新有效期
 

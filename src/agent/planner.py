@@ -7,6 +7,11 @@ def decide(state: AgentState, max_searches: int) -> tuple[Action, str]:
     if state.memory_status is None:
         return Action.LOOKUP, "先检查 SQLite 中有没有可用的历史证据"
 
+    if state.needs_recheck:
+        if state.searches >= max_searches:
+            return Action.STOP, "证据冲突，已没有补查预算"
+        return Action.RECHECK, "同一届比赛出现不同主办城市，查询原始登记册的更正公告"
+
     # 即使刚用完最后一次检索机会，也要允许评估已经拿到的证据。
     if state.items is not None:
         if not state.items:

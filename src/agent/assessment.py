@@ -41,12 +41,18 @@ def matching_hosts(claim: str, items: list[Passage]) -> dict[str, list[Passage]]
     hosts: dict[str, list[Passage]] = {}
     if not target:
         return hosts
+    # 仅在合成数据中已知镜像的原始发布者。按来源和正文去重，不能按票数裁决。
+    origins = {"Demo register A": "Demo register A", "Demo register B": "Demo register B",
+               "Demo mirror A": "Demo register A", "Demo mirror B": "Demo register B"}
+    seen = set()
     for item in items:
-        if item.title not in {"Demo register A", "Demo register B"} or not item.text.endswith(NOTE):
+        source = origins.get(item.title)
+        if not source or not item.text.endswith(NOTE) or (source, item.text) in seen:
             continue
         fact = PATTERN.fullmatch(item.text.removesuffix(NOTE))
         if fact and fact[2] == target[2]:
-            hosts.setdefault(fact[1], []).append(item)
+            seen.add((source, item.text))
+            hosts.setdefault(fact[1], []).append(Passage(source, item.text, item.score))
     return hosts
 
 

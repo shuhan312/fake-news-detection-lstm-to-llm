@@ -196,3 +196,39 @@ python -m src.agent.demo --maintain hybrid --vector-bytes 3072
 | hybrid | 2024、2021 | 5/8 |
 
 这些结果仅覆盖单一合成序列，不能推断真实任务上的优劣。已运行 python -m pytest -q tests/test_agent_forgetting.py --tb=short，新增十项通过。python -m pytest -q tests --tb=short 共 162 项通过。使用临时文件验证预览和 --apply，未归档个人数据库。git diff --check 通过。
+
+## Day 5 续 · 冲突补查与更正审计
+
+在 storm312 下运行 python -m src.agent.conflict_demo。五组实验各用独立的临时内存库，全部为虚构登记册和模拟公告。未联网，未使用 Claude。
+
+| 场景 | 检索次数（含补查） | 结果 |
+|---|---:|---|
+| 同一赛事不同年份 | 1 | Supported |
+| A 的转载和 B 冲突，无更正公告 | 2 | Insufficient Evidence |
+| B 明确更正为 Aster | 2 | Supported |
+| A 明确更正为 Beryl | 2 | Refuted |
+| 更正尚未发布 | 2 | Insufficient Evidence |
+
+每组随后禁止搜索，复核结果与首轮一致。未解决的冲突只存审计记录，不新增可复用版本。
+
+- [assessment.py](src/agent/assessment.py) 先筛选年份，按已知原始来源与正文去重。
+- [state.py](src/agent/state.py)、[planner.py](src/agent/planner.py) 和 [orchestrator.py](src/agent/orchestrator.py) 新增 RECHECK。verify 接收可选 recheck 回调，最多补查一次，与普通检索共用预算。未提供回调时保留之前的不确定结果。默认 demo 不自动补查。
+- [conflict.py](src/agent/conflict.py) 中 resolve 核对公告来源、旧原文、发布时间和新原文对应的赛事。更正后仍然存在多个城市时不裁决。
+- [schema.sql](src/agent/schema.sql) 和 [memory.py](src/agent/memory.py) 保留原始 conflicts，在 corrections 中关联更正前后证据及发布时间。仅更正后的有效证据关联可复用版本。数据库事务失败则全部回滚。
+- python -m pytest -q tests --tb=short 共 174 项通过，[新增 12 项](tests/test_agent_conflict.py)。git diff --check 通过。
+
+限制：登记册与转载关系预先指定，补查使用 [conflict_demo.py](src/agent/conflict_demo.py) 注入的合成公告。尚未验证真实来源身份，也不主动轮询有效记忆的后续更正。不同年份的赛事按不同事件处理，未实现一般时间区间推理。
+
+## Day 6A · 检索器对照实验
+
+已完成 [实验报告](results/retrieval/README.md) 和图表。src/agent/retrieval.py 抽出共用的 score_records，src/evaluation/ 新增带中文注释的基准和绘图代码。使用独立内存 SQLite，不改个人记忆或历史数据。
+
+- evidence-retrieval 环境执行 python -m src.evaluation.retrieval_benchmark。真实本地 MiniLM，固定种子 42，共 1,440 条逐查询结果。对同一批结果另算 10,000 次配对重采样，已把分析加入复跑命令。
+- storm312 环境执行 python -m src.evaluation.plot_retrieval，已检查图表。python -m pytest -q tests --tb=short 共 179 项通过，含 5 项评估测试。git diff --check 通过。
+- 同页检索的 Hybrid 与 MiniLM 召回率差 5 个百分点，95% 配对区间覆盖零。结果只用于检索器比较，不代表事实核查质量。合成规模测试及指标定义见报告。
+
+## Day 6B · 记忆管理回放实验
+
+[完整方法和结果](results/memory/README.md)。新增 src/evaluation/memory_benchmark.py、plot_memory.py、tests/test_memory_benchmark.py 及 results/memory/。orchestrator.verify 增加 use_memory=False，禁用长期记忆读写但保留日志。memory.record 允许通过复核的更正只用于审计，并重新检查裁决。默认演示逻辑不变。
+
+storm312 下已执行 python -m src.evaluation.memory_benchmark、python -m src.evaluation.plot_memory、python -m pytest -q tests --tb=short。已检查两张图，189 项测试通过。使用独立内存库及合成登记册，未改动个人持久库、未调用 API。变化场景中，TTL 组比 Basic 少 188 次错用，多 186 次模拟检索。只能解释当前合成序列，不能推断真实核查准确率。

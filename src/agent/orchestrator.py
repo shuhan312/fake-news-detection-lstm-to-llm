@@ -4,7 +4,8 @@ from collections.abc import Callable
 from time import monotonic
 
 from . import memory, retrieval, vector_index
-from .assessment import UNKNOWN, assess
+from .assessment import UNKNOWN, assess, matching_hosts
+from .conflict import Correction, resolve
 from .planner import ToolRouter, decide
 from .state import Action, AgentState, Result
 from .tools import Passage
@@ -14,7 +15,9 @@ def verify(db: sqlite3.Connection, claim: str, now: int,
            retrieve: Callable[[str], list[Passage]], ttl: int = 60, *,
            max_searches: int = 2, max_steps: int = 5, seconds: float = 10,
            router: ToolRouter | None = None, mode: str = "exact",
-           top_k: int = 3, threshold: float = 0.35) -> Result:
+           top_k: int = 3, threshold: float = 0.35,
+           recheck: Callable[[str], Correction | None] | None = None,
+           use_memory: bool = True) -> Result:
     """核查一条陈述。now 用于模拟记忆时间，seconds 限制实际运行时间。"""
     if not isinstance(claim, str) or not claim.strip():
         raise ValueError("陈述不能为空")
@@ -22,9 +25,16 @@ def verify(db: sqlite3.Connection, claim: str, now: int,
         raise ValueError("检索次数不能为负，步骤和时间限制必须为正")
     if mode not in retrieval.MODES or top_k < 1 or not 0 <= threshold <= 1:
         raise ValueError("请检查检索模式、候选数量和阈值")
+    # 保留原始证据供审计；只有通过校验的更正才能进入第二次评估。
+    correction = None
+    revised = None
     reused_version = None
     stats = vector_index.VectorStats()
     state = AgentState(" ".join(claim.split()))
+    # 无记忆对照组仍保留决策和核查日志，跳过检索和新版本写入。
+    if not use_memory:
+        state.memory_status = "disabled"
+        state.trace.append("memory=disabled")
     # monotonic 不受系统时钟调整影响。这里在步骤边界检查，不能中断阻塞中的工具。
     deadline = monotonic() + seconds
     for _ in range(max_steps):
@@ -85,18 +95,52 @@ def verify(db: sqlite3.Connection, claim: str, now: int,
                 break
             state.items = rows
 
+        elif action == Action.RECHECK:
+            # 与普通检索共用次数预算。没有公告或工具失败都保留原冲突。
+            state.searches += 1
+            state.needs_recheck = False
+            state.trace.append("recheck")
+            try:
+                notice = recheck(state.claim)
+            except TimeoutError:
+                state.trace.append("recheck_timeout")
+                break
+            except OSError:
+                state.trace.append("recheck_error")
+                break
+            if monotonic() >= deadline:
+                state.trace.append("time_limit")
+                break
+            if notice is None:
+                state.trace.append("no_correction")
+                break
+            revised, status = resolve(state.claim, state.items, notice, now)
+            state.trace.append(status)
+            if status != "correction_verified":
+                break
+            correction = notice
+
         elif action == Action.ASSESS:
             # 写入权留在应用层。只有通过校验的新证据才允许入库。
-            verdict, item = assess(state.claim, state.items or [])
+            candidates = revised if revised is not None else state.items or []
+            verdict, item = assess(state.claim, candidates)
             if item is None:
-                state.trace.append("missing_or_conflicting_evidence")
+                if len(matching_hosts(state.claim, candidates)) > 1:
+                    state.trace.append("conflict")
+                    if recheck is not None and correction is None and reused_version is None:
+                        state.needs_recheck = True
+                        continue
+                else:
+                    state.trace.append("missing_evidence")
                 break
             if monotonic() >= deadline:
                 state.trace.append("time_limit")
                 break
             vector = None
             reason = None
-            if state.memory_status == "hit":
+            if not use_memory:
+                state.trace.append("log_only")
+            elif state.memory_status == "hit":
                 state.trace.append("reused")
             elif state.memory_status == "archived" and db.execute("""
                 SELECT 1 FROM memory_versions v JOIN claims c ON c.id=v.claim_id
@@ -107,6 +151,8 @@ def verify(db: sqlite3.Connection, claim: str, now: int,
             else:
                 reason = {"expired": "expired_refresh", "archived": "archive_refresh"}.get(
                     state.memory_status, "first_check")
+                if correction:
+                    reason = "source_correction"
                 if mode in ("semantic", "hybrid"):
                     # 空库首条记忆尚未执行过向量搜索。已有查询向量时直接用它。
                     vector = stats.query
@@ -120,7 +166,7 @@ def verify(db: sqlite3.Connection, claim: str, now: int,
             # 只有新证据通过审核才创建版本。命中时只记录本次核查。
             memory.record(db, state.claim, now, ttl, verdict, state.items or [],
                           state.trace, state.decisions, state.searches, new_version=reason, vector=vector,
-                          reused_version=reused_version)
+                          reused_version=reused_version, correction=correction)
             return Result(verdict, item, state.trace, state.searches, state.decisions)
     else:
         # for 正常耗尽时执行，提前 break 时跳过。
