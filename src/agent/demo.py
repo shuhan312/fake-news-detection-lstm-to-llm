@@ -1,94 +1,18 @@
-"""离线规则 Agent。虚构比赛每年只有一个主办城市，不能用于真实新闻判断。"""
-import re
+"""命令行入口。所有案例使用虚构登记册，仅 claude 模式向 Anthropic 发送待检索陈述。"""
+import argparse
+import os
 import sqlite3
-from collections.abc import Callable
 from contextlib import closing
-from dataclasses import dataclass
-from tempfile import TemporaryDirectory
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from . import memory
+from .assessment import NOTE, UNKNOWN, register
+from .orchestrator import verify
+from .planner import ToolRouter
 from .tools import Passage, search
 
 CLAIM = "Aster hosted the 2024 Demo Cup."
-# 必须完整匹配，避免把否定句、不同年份或附加条件误当成同一事实。
-PATTERN = re.compile(r"([A-Z][a-z]+) hosted the ([0-9]{4}) Demo Cup\.")
-NOTE = " The official event register records exactly one host city for each annual edition of this fictional competition."
-UNKNOWN = "Insufficient Evidence"
-
-
-def register(city: str, year: int = 2024) -> str:
-    """合成证据，长度满足原检索器的 20 词过滤条件。"""
-    return f"{city} hosted the {year} Demo Cup." + NOTE
-
-
-def assess(claim: str, items: list[Passage]) -> tuple[str, Passage | None]:
-    """应用层独立校验来源、完整句式、年份和唯一主办城市。"""
-    target = PATTERN.fullmatch(claim)
-    if not target:
-        return UNKNOWN, None
-    hosts = {}
-    for item in items:
-        if item.title not in {"Demo register A", "Demo register B"} or not item.text.endswith(NOTE):
-            continue
-        fact = PATTERN.fullmatch(item.text.removesuffix(NOTE))
-        if fact and fact[2] == target[2]:
-            hosts[fact[1]] = item
-    # 没有有效证据或两个登记册说法冲突时，不能按相似度投票。
-    if len(hosts) != 1:
-        return UNKNOWN, None
-    city, item = hosts.popitem()
-    return ("Supported" if city == target[1] else "Refuted"), item
-
-
-@dataclass(frozen=True)
-class Result:
-    verdict: str
-    evidence: Passage | None
-    trace: list[str]
-    searches: int
-
-
-def verify(db: sqlite3.Connection, claim: str, now: int,
-           retrieve: Callable[[str], list[Passage]], ttl: int = 60) -> Result:
-    """一次任务的短期状态只存在于局部变量中。now 和 ttl 以秒计。"""
-    if not isinstance(claim, str) or not claim.strip():
-        raise ValueError("陈述不能为空")
-    claim = " ".join(claim.split())  # 只合并空白，保留年份、数字和否定词
-    trace = []
-    calls = 0
-    action = "lookup"
-    items = []
-    for _ in range(5):  # 即使以后新增分支，也必须在有限步内停止
-        if action == "lookup":
-            status, cached = memory.lookup(db, claim, now)
-            trace.append("memory=" + status)
-            items = [cached] if cached else []
-            action = "assess" if cached else "search"
-
-        elif action == "search":
-            calls += 1
-            trace.append(f"offline_search={calls}")
-            try:
-                items = retrieve(claim)
-                action = "assess"
-            except TimeoutError:
-                trace.append("timeout")
-                if calls >= 2:  # 最多重试一次，失败不写入记忆
-                    break
-
-        elif action == "assess":
-            verdict, item = assess(claim, items)
-            if item is None:
-                trace.append("missing_or_conflicting_evidence")
-                break
-            if calls:
-                memory.append(db, claim, now, ttl, item)
-                trace.append("saved")
-            else:
-                trace.append("reused")
-            return Result(verdict, item, trace, calls)
-    return Result(UNKNOWN, None, trace + ["no_write"], calls)
 
 
 def timeout(_: str) -> list[Passage]:
@@ -97,6 +21,27 @@ def timeout(_: str) -> list[Passage]:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("claims", nargs="*", help="每个带引号的参数是一条独立陈述")
+    parser.add_argument("--explain", action="store_true", help="打印每步决策原因")
+    parser.add_argument("--max-searches", type=int, default=2, help="每条陈述的检索预算")
+    parser.add_argument("--planner", choices=["rules", "mock", "claude"], default="rules",
+                        help="规则 / 离线模拟工具调用 / 真实 Claude API（可产生费用）")
+    parser.add_argument("--max-api-calls", type=int, default=1, help="整次运行的 Claude 请求上限")
+    args = parser.parse_args()
+    if args.max_api_calls < 0:
+        parser.error("API 调用预算不能为负")
+    if args.planner == "claude":
+        if not args.claims:
+            parser.error("请显式输入要发送的陈述，避免自动对五个场景计费")
+        if not os.getenv("ANTHROPIC_API_KEY"):
+            parser.error("未设置 ANTHROPIC_API_KEY，可用 --planner mock 离线演示")
+    router = ToolRouter(args.planner, args.max_api_calls)
+    if args.planner == "mock":
+        print("离线模拟工具调用 · 不访问 Claude")
+    if args.max_searches < 0 or any(not c.strip() for c in args.claims):
+        parser.error("检索预算不能为负，陈述不能为空")
+
     pages = {"Demo register A": register("Aster")}
 
     def offline(claim: str) -> list[Passage]:
@@ -105,18 +50,31 @@ def main() -> None:
     # 每次演示使用独立数据库，避免上一次演示影响首次检索。
     with TemporaryDirectory() as folder:
         path = Path(folder) / "demo.sqlite"
-        for label, now in [("首次", 0), ("重复", 1), ("过期后更正", 60), ("冲突", 120), ("超时", 121)]:
-            if now == 60:
+        scenarios = [("首次", 0), ("重复", 1), ("过期后更正", 60), ("冲突", 120), ("超时", 121)]
+        # 自定义输入只使用初始登记册。每条任务共享数据库，但短期状态互相独立。
+        tasks = [(f"第{i + 1}条", i, c) for i, c in enumerate(args.claims)]
+        if not tasks:
+            tasks = [(label, t, CLAIM) for label, t in scenarios]
+        for label, now, claim in tasks:
+            if label == "过期后更正":
                 pages["Demo register A"] = register("Beryl")
-            if now == 120:
+            if label == "冲突":
                 pages["Demo register B"] = register("Aster")
             # 每轮重新连接，验证命中来自磁盘，而非 Python 内存变量。
             with closing(sqlite3.connect(path)) as db:
                 memory.setup(db)
-                result = verify(db, CLAIM, now, timeout if label == "超时" else offline)
+                result = verify(db, claim, now, timeout if label == "超时" else offline,
+                                max_searches=args.max_searches, router=router)
+                if args.explain or args.claims:
+                    print(f"\n{label} · {claim}")
+                if args.explain:
+                    for step, decision in enumerate(result.decisions, 1):
+                        print(f"  {step}. {decision}")
                 print(f"{label} t={now}s | {' → '.join(result.trace)} | {result.verdict}")
                 if result.evidence:
                     print("  ", result.evidence.title, result.evidence.text.removesuffix(NOTE))
+    if args.planner != "rules":
+        print(f"Claude 请求尝试={router.api_calls}，有效响应记录的输入和输出 tokens={router.tokens}")
 
 
 if __name__ == "__main__":
