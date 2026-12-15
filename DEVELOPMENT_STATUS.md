@@ -232,3 +232,7 @@ python -m src.agent.demo --maintain hybrid --vector-bytes 3072
 [完整方法和结果](results/memory/README.md)。新增 src/evaluation/memory_benchmark.py、plot_memory.py、tests/test_memory_benchmark.py 及 results/memory/。orchestrator.verify 增加 use_memory=False，禁用长期记忆读写但保留日志。memory.record 允许通过复核的更正只用于审计，并重新检查裁决。默认演示逻辑不变。
 
 storm312 下已执行 python -m src.evaluation.memory_benchmark、python -m src.evaluation.plot_memory、python -m pytest -q tests --tb=short。已检查两张图，189 项测试通过。使用独立内存库及合成登记册，未改动个人持久库、未调用 API。变化场景中，TTL 组比 Basic 少 188 次错用，多 186 次模拟检索。只能解释当前合成序列，不能推断真实核查准确率。
+
+## Day 6C-1 · 端侧记忆向量量化
+
+[实验报告与复跑命令](results/quantization/README.md)。本地 MiniLM 编码，比较 FP32、FP16 和逐行 INT8。10,000 条向量由 15.36 MB 降至 3.88 MB，改写查询 P95 从 2.87 ms 升至 6.11 ms。已核对 480 行逐题记录，检查图表，201 项测试通过。实验独立运行，未修改默认 SQLite 存储或模型权重，尚未在手机上测量。
