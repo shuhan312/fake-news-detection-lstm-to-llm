@@ -1,0 +1,5 @@
+# Python 3.12，沿用原项目的 TF-IDF 检索依赖
+numpy==2.4.1
+pandas==3.0.0
+scikit-learn==1.8.0
+pytest==9.0.2
