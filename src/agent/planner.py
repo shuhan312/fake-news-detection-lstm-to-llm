@@ -19,6 +19,8 @@ def decide(state: AgentState, max_searches: int) -> tuple[Action, str]:
         return Action.STOP, "检索次数已达上限，停止并保留原有记忆"
     if state.searches:
         return Action.SEARCH, "上次检索超时，预算允许重试"
+    if state.memory_status == "archived":
+        return Action.SEARCH, "原版本已归档，必须重新获取证据"
     if state.memory_status == "expired":
         return Action.SEARCH, "旧证据已过期，需要重新检索"
     return Action.SEARCH, "没有历史记录，检索本地登记册"

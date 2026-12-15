@@ -230,3 +230,6 @@ data/external/
 
 # Training logs (results JSON/NPZ files are kept)
 results/experiments/logs/
+
+# Agent 本地核查记录（包括 SQLite 日志文件）
+data/agent/

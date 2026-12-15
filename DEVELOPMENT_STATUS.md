@@ -93,3 +93,106 @@ python -m src.agent.demo --planner claude --max-api-calls 1 --explain "Aster hos
 ```
 
 默认整次运行最多 1 次模型请求，每次输出上限 128 tokens。输入限制为 500 个字符。显示的用量只累计通过校验的响应，不能当作完整账单。时间预算只在步骤边界检查，并将剩余时间传给 HTTP 客户端。接口参考 [Claude 工具定义](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)。
+
+## Day 3 · 跨进程 SQLite 记忆
+
+前文的临时库说明仍适用于默认演示。显式加 --persist 后，使用真实 Unix 时间，核查记录留在 data/agent/demo.sqlite3。默认有效期一天，--ttl 只影响新建版本，过期不会删除历史记录。库中包含原文和日志，未加密，.gitignore 已排除该目录。旧版单表文件不会被自动修改或导入。
+
+### 在项目根目录体验
+
+```bash
+python -m src.agent.demo --persist --explain "Aster hosted the 2024 Demo Cup."
+python -m src.agent.demo --persist --max-searches 0 --explain "Aster hosted the 2024 Demo Cup."
+python -m src.agent.demo --history
+```
+
+全新库第一次检索并创建版本。第二次即使禁止搜索，也能拿到之前的证据。--history 显示最近十次任务，按最新的排在前面。“新版本 无”代表这一次没有新增版本。默认五场景依然与这个库隔离。
+
+### 代码阅读顺序
+
+1. [demo.py](src/agent/demo.py) 选择临时文件或持久文件。[schema.sql](src/agent/schema.sql) 定义七张表及一个兼容视图。
+2. [memory.py](src/agent/memory.py) 的 lookup_all 根据陈述和时间取最新可见版本。EXPLAIN QUERY PLAN 显示当前环境使用 claims(text) 和 memory_versions(claim_id, verified_at) 的唯一索引。未做大规模性能测试。
+3. [assessment.py](src/agent/assessment.py) 将合格登记册按城市分组。[orchestrator.py](src/agent/orchestrator.py) 区分复用、首次写入、过期后刷新及无法裁决。
+4. record 在同一个事务内保存任务、决策和有关证据。冲突只关联任务，不能用于后续记忆命中。证据按标题和正文去重，版本与证据通过关联表形成多对多关系。history 用 LEFT JOIN 保留无新版本的任务。
+
+### 实测
+
+- python -m pytest -q tests/test_agent*.py --tb=short 在新增数据库测试前通过原有 26 项 Agent 测试。
+- python -m pytest -q tests --tb=short 全套 133 项通过，含 [5 项新增测试](tests/test_agent_database.py)。跨进程测试在临时目录启动三个独立解释器，分别验证首次写入、零检索预算命中、查看历史。没有向用户正式库写入测试数据。
+- git check-ignore data/agent/demo.sqlite3 命中忽略规则。git diff --check 通过。
+
+局限：只支持模拟登记册、合并空白后的精确匹配。单机串行使用，同一秒的并发首次写入可能触发唯一约束。数据库异常回滚后会向调用方抛出。尚未实现语义检索、冲突主动复查、永久清理和真实新闻证据判断。
+
+## Day 4 · 关键词、语义和混合检索
+
+[retrieval.py](src/agent/retrieval.py) 负责排序和筛选，[assessment.py](src/agent/assessment.py) 用原句与两种受控改写校验城市、年份和肯定句式。[memory.py](src/agent/memory.py) 优先使用同一事实最新可见版本，过期后不回退。日志保留输入句子及候选的接受或拒绝原因。精确命中直接复核证据，未命中时才走选定的候选检索。默认 exact，候选最多 3 个，阈值 0.35。
+
+```bash
+conda activate storm312
+python -m src.agent.demo --retrieval keyword --explain "Aster hosted the 2024 Demo Cup." "The 2024 Demo Cup was held in Aster." "Aster hosted the 2025 Demo Cup."
+python -m pytest -q tests --tb=short
+conda activate evidence-retrieval
+python -m src.agent.demo --retrieval hybrid --explain "Aster hosted the 2024 Demo Cup." "The 2024 Demo Cup was held in Aster." "Aster hosted the 2025 Demo Cup."
+```
+
+storm312 未安装 sentence-transformers，keyword 可运行。semantic 和 hybrid 使用 evidence-retrieval 中的 sentence-transformers 6.1.0 和已缓存的 sentence-transformers/all-MiniLM-L6-v2，CPU 本地推理，384 维。其他环境需同时安装 requirements-agent.txt 和 requirements-semantic.txt 并预先准备本地模型。程序不会自动下载模型。
+
+在仅有 Aster hosted the 2024 Demo Cup. 一条记忆的临时库中，禁止后续登记册搜索，实测结果如下。
+
+| 输入 | TF-IDF | MiniLM | 混合 | 复用结果 |
+|---|---:|---:|---:|---|
+| The 2024 Demo Cup was held in Aster. | 0.573 | 0.924 | 0.784 | 通过校验 |
+| Aster hosted the 2025 Demo Cup. | 0.717 | 0.970 | 0.868 | 年份不同，拒绝 |
+
+以上是合成样本上的相似度。混合权重 0.4 和 0.6 未调优，分数不是准确率。每次非精确检索会重新向量化有效记忆，尚未实现持久化向量索引。已用真实本地模型单独跑通测试案例。pytest 全套 142 项通过，其中 [新增 9 项](tests/test_agent_retrieval.py) 使用固定向量模拟相似度满分，确保高分也无法绕过事实校验。git diff --check 通过。未调用 Claude。
+
+## Day 4 续 · 持久化 MiniLM 向量
+
+本节替代上一节“每次重新向量化有效记忆”的旧实现。运行示例需要本机已有的 MiniLM 权重，固定提交为 1110a243fdf4706b3f48f1d95db1a4f5529b4d41。
+
+```bash
+conda activate evidence-retrieval
+python -m src.agent.demo --persist --retrieval hybrid --explain "Aster hosted the 2024 Demo Cup."
+python -m src.agent.demo --persist --retrieval hybrid --max-searches 0 --explain "The 2024 Demo Cup was held in Aster."
+python -m src.agent.demo --rebuild-index
+```
+
+第三条是手动维护命令，平常不必运行。只重建当前有效记忆的向量，不删除已过期的历史向量，不改变证据或延长 TTL。若之前用 exact 或 keyword 存过记忆，第一次执行相似检索可能出现“补建”。精确命中时不需要计算相似度。
+
+- [schema.sql](src/agent/schema.sql) 增加 claim_vectors 表，用 claim_id 关联原文。每条 384 维 FP32 向量占 1,536 字节，未计入 SQLite 元数据。
+- [vector_index.py](src/agent/vector_index.py) 的 encode 约束维度与长度，save 保存原始字节，matrix 每批最多查 500 个 ID，按候选顺序还原矩阵。模型版本不匹配、记录缺失、字节数或摘要不符时重新编码相关记录。
+- [retrieval.py](src/agent/retrieval.py) 先过滤时间与版本，再计算余弦相似度。[orchestrator.py](src/agent/orchestrator.py) 暂存查询向量。[memory.py](src/agent/memory.py) 在新建可信版本的事务中同步保存向量。历史查询日志不会单独成为向量候选。
+- 验证使用独立临时库和三个 Python 进程执行上述模块命令，记录真实模型 encode 的输入。第一次写入原句，第二次只编码改写，复用 1 条、补建 0 条、混合分数 0.784、登记册搜索 0 次。第三次重建 1 条，原始向量共 1,536 字节。未改动个人持久库。
+- storm312 下执行 python -m pytest -q tests --tb=short，152 项通过。[新增 10 项测试](tests/test_agent_vectors.py) 使用可计数的模拟编码器，覆盖损坏恢复、事务回滚及 501 条合成数据的跨批次排序。git diff --check 通过。
+
+仍用 NumPy 线性扫描，进程启动时会加载模型，混合检索仍重新拟合 TF-IDF。尚无端到端加速或内存节省的实测结论。
+
+## Day 5 · 活跃记忆容量与归档
+
+在 storm312 环境中运行。首条命令使用独立的内存数据库，第二条仅预览本地持久库的归档计划。
+
+```bash
+python -m src.agent.forgetting_demo
+python -m src.agent.demo --maintain lru --capacity 2
+python -m src.agent.demo --maintain hybrid --vector-bytes 3072
+```
+
+追加 --apply 会按执行时的库状态重新计算并实际归档。未指定容量或向量预算时只归档过期项。每次维护执行一次，之后新写入仍可增加活跃数量。两种限制同时设置时取更小值。预算只按每条 1536 字节估算活跃 FP32 向量，不限制 SQLite 文件大小。归档不会删除历史向量、正文或日志。
+
+- [schema.sql](src/agent/schema.sql) 新增 memory_hits 和 memory_archives。只有成功复核后才记录复用，改写命中归到实际证据版本，不对升级前的历史命中做猜测。首次写入作为最近访问初始时间，命中数从零开始。
+- [forgetting.py](src/agent/forgetting.py) 的 latest 先确定最新版本，再判断是否归档。plan 剔除过期项，按策略排序。maintain 事务内归档并保存原因与统计。新的核查可以建立新版本。同秒归档再核查时受原表唯一约束限制，仅记录本次结果。
+- [memory.py](src/agent/memory.py) 的 lookup_version 与 [retrieval.py](src/agent/retrieval.py) 的 active_claims 均排除已归档版本。历史查询遵循归档生效时间。向量重建只读活跃候选。
+- LRU 优先最近用过的版本，LFU 优先复用次数多的版本，sources 按不同登记册标题数排序。该数量无法证明来源独立性或质量。hybrid 取近期程度、频率、剩余有效期占比、来源覆盖度的加权和，初始权重 0.3、0.3、0.2、0.2，未经调优。
+
+### 合成案例（无网络、无 LLM）
+
+[forgetting_demo.py](src/agent/forgetting_demo.py) 各组重新创建五条记录并回放同一段访问历史。t=20 时一条已过期，活跃容量限制为两条。固定集合后按 2021、2022、2021、2023、2024、2022、2021、2024 顺序精确查询。命中率为命中次数除以八，未命中不回填。
+
+| 策略 | 保留年份 | 命中 |
+|---|---|---|
+| LRU | 2022、2024 | 4/8 |
+| LFU | 2021、2024 | 5/8 |
+| sources | 2024、2023 | 3/8 |
+| hybrid | 2024、2021 | 5/8 |
+
+这些结果仅覆盖单一合成序列，不能推断真实任务上的优劣。已运行 python -m pytest -q tests/test_agent_forgetting.py --tb=short，新增十项通过。python -m pytest -q tests --tb=short 共 162 项通过。使用临时文件验证预览和 --apply，未归档个人数据库。git diff --check 通过。

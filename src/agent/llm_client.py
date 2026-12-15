@@ -6,7 +6,7 @@ from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from .assessment import PATTERN
+from .assessment import PATTERN, canonical
 from .state import Action
 
 
@@ -62,7 +62,7 @@ def parse_response(data: dict, claim: str) -> Proposal:
         raise ValueError("用量格式错误")
     if call.get("name") == "stop" and args == {}:
         return Proposal(Action.STOP, tokens=sum(counts))
-    target = PATTERN.fullmatch(claim)
+    target = PATTERN.fullmatch(canonical(claim))
     if call.get("name") == "search" and target and args == {"year": target[2]}:
         return Proposal(Action.SEARCH, target[2], sum(counts))
     raise ValueError("工具名称或参数不符合当前任务")
@@ -71,7 +71,7 @@ def parse_response(data: dict, claim: str) -> Proposal:
 def propose(claim: str, status: str, timeout: float, mode: str) -> Proposal:
     """模拟和真实模式走同一套解析校验，只有 claude 模式会联网。"""
     if mode == "mock":
-        target = PATTERN.fullmatch(claim)
+        target = PATTERN.fullmatch(canonical(claim))
         # 模拟模型返回的 JSON，用来学习协议，不消耗 token。
         call = {"type": "tool_use", "name": "search" if target else "stop",
                 "input": {"year": target[2]} if target else {}}
@@ -82,7 +82,7 @@ def propose(claim: str, status: str, timeout: float, mode: str) -> Proposal:
     key = os.getenv("ANTHROPIC_API_KEY")
     if not key:
         raise ValueError("缺少 ANTHROPIC_API_KEY")
-    body = request_body(claim, status, os.getenv("ANTHROPIC_MODEL", "claude-haiku-4-5"))
+    body = request_body(canonical(claim), status, os.getenv("ANTHROPIC_MODEL", "claude-haiku-4-5"))
     req = Request("https://api.anthropic.com/v1/messages", data=json.dumps(body).encode(),
                   headers={"anthropic-version": "2023-06-01",
                            "Content-Type": "application/json"})
